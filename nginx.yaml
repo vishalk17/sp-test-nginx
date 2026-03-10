@@ -1,0 +1,125 @@
+# Deployment: Nginx with demo pages
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vishal-nginx-v2
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vishal-nginx-v2
+  template:
+    metadata:
+      labels:
+        app: vishal-nginx-v2
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:latest
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          mkdir -p /usr/share/nginx/html/page1 /usr/share/nginx/html/page2
+
+          cat <<EOF > /usr/share/nginx/html/index.html
+          <html>
+          <body>
+            <h1>Welcome to Vishal Gateway Demo</h1>
+            <ul>
+              <li><a href="/page1">Page1</a></li>
+              <li><a href="/page2">Page2</a></li>
+            </ul>
+            <p>All routes are protected by OIDC authentication.</p>
+          </body>
+          </html>
+          EOF
+
+          echo "<h1>Page1 - Protected</h1>" > /usr/share/nginx/html/page1/index.html
+
+          cat <<EOF > /usr/share/nginx/html/page2/index.html
+          <html>
+          <body>
+            <h1>Secure Page2</h1>
+            <p>This page is protected by OIDC authentication via Casdoor.</p>
+          </body>
+          </html>
+          EOF
+
+          sed -i 's/server {/server {\n    absolute_redirect off;/' /etc/nginx/conf.d/default.conf
+          nginx -g 'daemon off;'
+        ports:
+        - containerPort: 80
+
+---
+# Service for nginx
+apiVersion: v1
+kind: Service
+metadata:
+  name: vishal-svc-v2
+  namespace: default
+spec:
+  selector:
+    app: vishal-nginx-v2
+  ports:
+  - port: 80
+    targetPort: 80
+
+---
+# HTTPRoute (protects everything)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: vishal-route-secure-v2
+  namespace: default
+spec:
+  parentRefs:
+  - name: vishal-gateway
+  hostnames:
+  - nginx.cloudwithvishalk17.com
+
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /
+    backendRefs:
+    - name: vishal-svc-v2
+      port: 80
+
+---
+# OIDC Security Policy
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: vishal-oidc-policy-v2
+  namespace: default
+spec:
+  oidc:
+    clientID: "8c9b41d23492a6ea8212"
+
+    clientSecret:
+      name: casdoor-oidc-secret-vishalk17
+      kind: Secret
+
+    redirectURL: "https://nginx.cloudwithvishalk17.com/oauth2/callback"
+    logoutPath: /logout
+
+    forwardAccessToken: true
+    refreshToken: true
+
+    scopes:
+    - openid
+    - profile
+    - email
+
+    provider:
+      issuer: "https://casdoor.cloudwithvishalk17.com"
+      authorizationEndpoint: "https://casdoor.cloudwithvishalk17.com/login/oauth/authorize"
+
+      tokenEndpoint: "http://casdoor.default.svc.cluster.local:8000/api/login/oauth/access_token"  
+
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: vishal-route-secure-v2
