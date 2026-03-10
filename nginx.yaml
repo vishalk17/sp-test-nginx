@@ -46,7 +46,7 @@ spec:
           </html>
           EOF
 
-          sed -i 's/server {/server {\n    absolute_redirect off;/' /etc/nginx/conf.d/default.conf
+          sed -i 's/server {/server {\n    absolute_redirect off;\n    large_client_header_buffers 4 32k;/' /etc/nginx/conf.d/default.conf
           nginx -g 'daemon off;'
         ports:
         - containerPort: 80
@@ -66,7 +66,35 @@ spec:
     targetPort: 80
 
 ---
-# HTTPRoute (protects everything)
+# HTTPRoute: public routes (no auth)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: vishal-route-public
+  namespace: default
+spec:
+  parentRefs:
+  - name: vishal-gateway
+  hostnames:
+  - nginx.cloudwithvishalk17.com
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /page1
+    backendRefs:
+    - name: vishal-svc-v2
+      port: 80
+  - matches:
+    - path:
+        type: Exact
+        value: /
+    backendRefs:
+    - name: vishal-svc-v2
+      port: 80
+
+---
+# HTTPRoute: protected route (OIDC)
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -77,18 +105,31 @@ spec:
   - name: vishal-gateway
   hostnames:
   - nginx.cloudwithvishalk17.com
-
   rules:
   - matches:
     - path:
         type: PathPrefix
-        value: /
+        value: /page2
+    backendRefs:
+    - name: vishal-svc-v2
+      port: 80
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /oauth2
+    backendRefs:
+    - name: vishal-svc-v2
+      port: 80
+  - matches:
+    - path:
+        type: Exact
+        value: /logout
     backendRefs:
     - name: vishal-svc-v2
       port: 80
 
 ---
-# OIDC Security Policy
+# OIDC Security Policy — targets only the protected route
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
 metadata:
